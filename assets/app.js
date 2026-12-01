@@ -990,7 +990,7 @@ $('chooseMap').onclick=()=>{
  routeMap.once('click',e=>applyStartingCoordinates(e.latlng.lat,e.latlng.lng,'Map-selected location'));
  $('map').scrollIntoView({behavior:'smooth',block:'center'});
 };
-let locationRequestId=0,pendingLocationOrigin=false,startingLocationTimer=null,startingLocationPreview=null,startingLocationWatch=null;
+let locationRequestId=0,pendingLocationOrigin=false,startingLocationTimer=null,startingLocationPreview=null;
 function clearStartingLocationPreview(){startingLocationPreview?.remove();startingLocationPreview=null;for(const id of ['locationUseLast','mapUseLastPoint'])if($(id))$(id).hidden=true;}
 async function findNetworkArea(){
  cancelStartingLocationRequest();
@@ -1026,7 +1026,7 @@ function showLocationHelp(message,approximate=null){
   help=document.createElement('section');help.id='locationHelp';help.className='notice location-help';
   const title=document.createElement('strong');title.textContent='Choose how to set your starting point';
   const actions=document.createElement('div');actions.className='actions';
-  const retry=document.createElement('button');retry.type='button';retry.className='btn alt';retry.textContent='Retry location';retry.onclick=()=>$('locate').click();
+  const retry=document.createElement('button');retry.type='button';retry.className='btn alt';retry.textContent='Retry location';retry.onclick=()=>{cancelStartingLocationRequest();$('locate').click();};
   const pin=document.createElement('button');pin.type='button';pin.className='btn alt';pin.textContent='Choose starting point on map';pin.id='locationHelpMap';
   const settings=document.createElement('details');settings.className='trip-inspector';
   const summary=document.createElement('summary');summary.textContent='Check location settings';
@@ -1035,9 +1035,11 @@ function showLocationHelp(message,approximate=null){
   const area=document.createElement('button');area.type='button';area.className='btn alt';area.id='locationFindArea';area.textContent='Find my area';area.onclick=findNetworkArea;
   const note=document.createElement('p');note.textContent='Find my area uses your internet address with GeoJS to find a rough area. You choose the exact start. A VPN may show another city.';note.className='hint';
   const useLast=document.createElement('button');useLast.type='button';useLast.className='btn';useLast.id='locationUseLast';useLast.textContent='Use this point';useLast.hidden=true;
-  settings.append(summary,mac,phone);actions.append(useLast,retry,area,pin);help.append(title,actions,settings,note);$('originSearch').closest('.field').append(help);
+  const diagnostics=document.createElement('details');const diagnosticsTitle=document.createElement('summary');diagnosticsTitle.textContent='Location details';const trace=document.createElement('p');trace.id='locationDiagnostics';trace.className='hint';diagnostics.append(diagnosticsTitle,trace);
+  settings.append(summary,mac,phone);actions.append(useLast,retry,area,pin);help.append(title,actions,settings,note,diagnostics);$('originSearch').closest('.field').append(help);
  }
  help.hidden=false;
+ const diagnostics=window.wldLocationDiagnostics;if($('locationDiagnostics'))$('locationDiagnostics').textContent=diagnostics?'Location controller v73 · '+diagnostics.state+' · '+(diagnostics.errors.map(e=>e.attempt+': '+({1:'permission denied',2:'provider unavailable',3:'provider timeout'}[e.code]||'unknown error')).join('; ')||'waiting for a device response'):'Location controller v73';
  clearStartingLocationPreview();
  const canConfirm=approximate&&Number.isFinite(approximate.timestamp)&&Date.now()-approximate.timestamp<=86400000&&approximate.accuracy<=50000;
  $('locationUseLast').hidden=!canConfirm;
@@ -1052,77 +1054,37 @@ function showLocationHelp(message,approximate=null){
  };
  window.dispatchEvent(new Event('wld:location-review'));
 }
-function stopStartingLocationWatch(){if(startingLocationWatch!==null){navigator.geolocation?.clearWatch?.(startingLocationWatch);startingLocationWatch=null;}}
+let startingLocator=null;
+function stopStartingLocationWatch(){startingLocator?.cancel();}
 function cancelStartingLocationRequest(){
- stopStartingLocationWatch();
- clearStartingLocationPreview();locationRequestId++;pendingLocationOrigin=false;clearTimeout(startingLocationTimer);startingLocationTimer=null;$('locate').disabled=false;$('locate').textContent='◎ Use my current location';
+ stopStartingLocationWatch();clearStartingLocationPreview();locationRequestId++;pendingLocationOrigin=false;
+ clearTimeout(startingLocationTimer);startingLocationTimer=null;$('locate').disabled=false;$('locate').textContent='◎ Use my current location';
 }
+function startingLocationReady(){ $('locate').disabled=false;$('locate').textContent='◎ Use my current location'; }
 $('locate').onclick=()=>{
  if($('locate').disabled)return;
- if(locationPoint&&[locationPoint.lat,locationPoint.lon,locationPoint.accuracy,locationPoint.timestamp].every(Number.isFinite)&&locationPoint.accuracy<=200&&locationPoint.timestamp<=Date.now()+5000&&Date.now()-locationPoint.timestamp<=15000){
-  const fix={...locationPoint};cancelStartingLocationRequest();applyStartingCoordinates(fix.lat,fix.lon,'Device location',fix.accuracy,fix.timestamp);return;
- }
- if(!window.isSecureContext){showLocationHelp('Location requires HTTPS. Open the secure website, or choose your starting point on the map.');return}
- if(!navigator.geolocation){showLocationHelp('Location is unavailable in this browser. Choose your starting point on the map or type a stop.');return}
- const id=++locationRequestId;clearStartingLocationPreview();
- $('locate').disabled=true;$('locate').textContent='Locating…';if($('locationHelp'))$('locationHelp').hidden=true;
- $('locationText').textContent='Finding your location…';
- let done=false,phase=0,phaseTimer=null,lastReported=null;
- stopStartingLocationWatch();
- const offerLast=()=>showLocationHelp(Date.now()-lastReported.timestamp>120000?'Last location: '+Math.max(1,Math.round((Date.now()-lastReported.timestamp)/60000))+' min ago. Check the map, then use this point.':'Approximate location. Check the map, then use this point.',lastReported);
- const finish=()=>{
-  if(done||id!==locationRequestId)return false;
-  done=true;stopStartingLocationWatch();clearTimeout(watchdog);clearTimeout(phaseTimer);startingLocationTimer=null;$('locate').disabled=false;$('locate').textContent='◎ Use my current location';return true;
- };
- const watchdog=setTimeout(()=>{if(finish()){if(lastReported){offerLast();return;}showLocationHelp('Location took too long. Retry location or choose your starting point on the map. Your previous starting point is kept.');}},40000);startingLocationTimer=watchdog;
- function request(highAccuracy,cached=false){
-  clearTimeout(phaseTimer);
-  const currentPhase=++phase;
-  const current=()=>!done&&id===locationRequestId&&phase===currentPhase;
-  const failed=error=>{
-   if(!current())return;
-   if(!highAccuracy&&!cached&&error?.code!==1){$('locationText').textContent='Improving location…';request(true);return;}
-   if(highAccuracy&&!cached&&!lastReported&&error?.code!==1){$('locationText').textContent='Checking your device’s last location…';request(false,true);return;}
-   if(!finish())return;
-   if(lastReported&&error?.code!==1){offerLast();return;}
-   showLocationHelp(error?.code===1?'Location permission denied. Allow this website in your browser and device location settings, then retry.':error?.code===2?'Your browser could not determine your location. Check device Location Services, then retry or choose your starting point on the map.':'Location timed out. Retry location or choose your starting point on the map.');
-  };
-  // Some browsers fail to call either callback; advance even if the provider hangs.
-  phaseTimer=setTimeout(()=>failed({code:3}),cached?6000:highAccuracy?26000:7000);
-  const received=position=>{
-   if(done||id!==locationRequestId)return;
-   const coords=position?.coords||{},lat=coords.latitude,lon=coords.longitude,accuracy=coords.accuracy,stamp=position?.timestamp;
-   const sane=[lat,lon,accuracy,stamp].every(Number.isFinite)&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&accuracy>=0&&stamp<=Date.now()+5000;
-   const valid=sane&&Date.now()-stamp<=30000;
-   // Planning can use a recent approximate origin; live navigation keeps stricter GPS checks.
-   if(sane&&Date.now()-stamp<=120000&&accuracy<=2000){
-    if(finish()){
-     const approximate=accuracy>200||!valid;
-     applyStartingCoordinates(lat,lon,approximate?'Approximate device location':'Device location',accuracy,stamp);
-     if(approximate)$('locationText').textContent+=' Approximate—check the blue dot.';
-    }
-    return;
-   }
-   if(sane&&Date.now()-stamp<=86400000&&accuracy<=50000){
-    const candidate={lat,lon,accuracy,timestamp:stamp};
-    if(!lastReported||stamp>lastReported.timestamp)lastReported=candidate;
-    offerLast();
-    if(cached){if(finish())offerLast();}else if(!highAccuracy)request(true);
-    return;
-   }
-   if(!valid||accuracy>200){
-    if(!highAccuracy&&!cached){$('locationText').textContent='Improving location…';request(true);return;}
-    if(finish()){showLocationHelp(!valid?'Device location is outdated. Retry for a fresh position or choose your starting point on the map.':'Your device location covers too wide an area. Choose your actual starting point on the map.');}
-    return;
-   }
-  };
-  // A watch can produce a fresh fix after an initial cached or approximate result.
-  if(highAccuracy&&startingLocationWatch===null&&typeof navigator.geolocation.watchPosition==='function'){
-   try{const watch=navigator.geolocation.watchPosition(received,()=>{},{timeout:25000,maximumAge:0,enableHighAccuracy:true});if(done||id!==locationRequestId)navigator.geolocation.clearWatch?.(watch);else startingLocationWatch=watch;}catch{}
-  }
-  try{navigator.geolocation.getCurrentPosition(received,failed,{timeout:cached?5000:highAccuracy?25000:6000,maximumAge:cached?86400000:0,enableHighAccuracy:highAccuracy});}catch{failed({code:2});}
- }
- request(false);
+ cancelStartingLocationRequest();
+ if(locationPoint&&[locationPoint.lat,locationPoint.lon,locationPoint.accuracy,locationPoint.timestamp].every(Number.isFinite)&&locationPoint.accuracy<=200&&locationPoint.timestamp<=Date.now()+5000&&Date.now()-locationPoint.timestamp<=15000){applyStartingCoordinates(locationPoint.lat,locationPoint.lon,'Device location',locationPoint.accuracy,locationPoint.timestamp);return;}
+ if(!window.isSecureContext){showLocationHelp('Location needs a secure connection. Open the HTTPS website.');return;}
+ if(!window.WLDLocation){showLocationHelp('The location update did not load. Reload the app, or choose your start on the map.');return;}
+ if($('locationHelp'))$('locationHelp').hidden=true;
+ $('locate').disabled=true;$('locate').textContent='Locating…';
+ startingLocator=window.WLDLocation.create({
+  geolocation:navigator.geolocation,
+  onState:state=>{if($('locationUseLast')&&!$('locationUseLast').hidden)return;$('locationText').textContent=state==='cached'?'Checking your device’s last location…':state==='improving'?'Waiting for a device location…':'Finding your location…';},
+  onResult:fix=>{
+   startingLocationReady();const approximate=fix.accuracy>200||Date.now()-fix.timestamp>30000;
+   applyStartingCoordinates(fix.lat,fix.lon,approximate?'Approximate device location':'Device location',fix.accuracy,fix.timestamp);
+   if(approximate)$('locationText').textContent+=' Approximate—check the blue dot.';
+  },
+  onCandidate:(fix,finished)=>{
+   if(finished)startingLocationReady();
+   showLocationHelp(Date.now()-fix.timestamp>120000?'Last location: '+Math.max(1,Math.round((Date.now()-fix.timestamp)/60000))+' min ago. Check the map, then use this point.':'Approximate location. Check the map, then use this point.',fix);
+  },
+  onError:reason=>{startingLocationReady();showLocationHelp(reason==='denied'?'Location permission denied. Allow this website in your browser and device location settings, then retry.':reason==='unsupported'?'This browser cannot provide device location. Enter your start or choose it on the map.':'Your browser did not return a location. Find your area below, enter an address, or choose your start on the map.');}
+ });
+ window.wldLocationDiagnostics=startingLocator.diagnostics;
+ startingLocator.start();
 };$('clearLoc').onclick=()=>{stopStartingLocationWatch();clearStartingLocationPreview();if($('locationHelp'))$('locationHelp').hidden=true;locationRequestId++;pendingLocationOrigin=false;$('locate').disabled=false;$('locate').textContent='◎ Use my current location';if(selectedPlaces.originSearch?.source==='device-origin'){selectedPlaces.originSearch=null;selectedStopIds.originSearch=null;$('originSearch').value='';$('originSuggestions').replaceChildren();}navStopTracking();locationPoint=null;if(routeMap&&locationAccuracyLayer){routeMap.removeLayer(locationAccuracyLayer);locationAccuracyLayer=null;}if(routeMap&&locationMarker){routeMap.removeLayer(locationMarker);locationMarker=null}$('locationText').textContent='Location cleared. Choose a starting point.'};
 function chosenStops(){if(!selected||$('board').value===''||$('exit').value==='')return null;const ai=Number($('board').value),bi=Number($('exit').value);if(bi<=ai)return null;return [network.stops[selected.stops[ai]],network.stops[selected.stops[bi]]]}let routeMap=null,routeLayer=null,locationMarker=null,placeMarker=null;
 let locationAccuracyLayer=null,mapFollowControl=null;
@@ -1148,7 +1110,9 @@ function showLocationOnMap({center=true,accuracy=locationPoint?.accuracy}={}){
   if(locationAccuracyLayer)locationAccuracyLayer.setLatLng(point).setRadius(accuracy);
   else locationAccuracyLayer=L.circle(point,{radius:accuracy,color:'#176ad1',weight:1,fillColor:'#176ad1',fillOpacity:.08,interactive:false}).addTo(routeMap);
  }else if(locationAccuracyLayer){locationAccuracyLayer.remove();locationAccuracyLayer=null;}
- if(center&&(!Number.isFinite(accuracy)||accuracy<=200)){
+ if(center&&Number.isFinite(accuracy)&&accuracy>200&&accuracy<=2000&&locationAccuracyLayer){
+  routeMap.fitBounds(locationAccuracyLayer.getBounds(),{padding:[40,40],maxZoom:15,animate:false});mapFollowNeedsZoom=false;
+ }else if(center&&(!Number.isFinite(accuracy)||accuracy<=200)){
   if(mapFollowNeedsZoom||gpsWatchId===null&&!mapFollowing){routeMap.setView(point,16,{animate:false});mapFollowNeedsZoom=false;}
   else routeMap.panTo(point,{animate:true});
  }
