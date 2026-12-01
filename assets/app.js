@@ -992,6 +992,27 @@ $('chooseMap').onclick=()=>{
 };
 let locationRequestId=0,pendingLocationOrigin=false,startingLocationTimer=null,startingLocationPreview=null,startingLocationWatch=null;
 function clearStartingLocationPreview(){startingLocationPreview?.remove();startingLocationPreview=null;for(const id of ['locationUseLast','mapUseLastPoint'])if($(id))$(id).hidden=true;}
+async function findNetworkArea(){
+ cancelStartingLocationRequest();
+ const id=locationRequestId,button=$('locationFindArea');
+ button.disabled=true;button.textContent='Finding area…';
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),7000);
+ try{
+  const response=await fetch('https://get.geojs.io/v1/ip/geo.json',{signal:controller.signal,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});
+  if(!response.ok)throw new Error('Area unavailable');
+  const data=await response.json(),lat=Number(data.latitude),lon=Number(data.longitude);
+  if(!data.latitude||!data.longitude||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw new Error('Invalid area');
+  if(id!==locationRequestId)return;
+  if(!ensureMap())throw new Error('Map unavailable');
+  window.wldPickSearchLocation('originSearch');
+  routeMap.setView([lat,lon],12,{animate:false});
+  const area=[data.city,data.region].filter(v=>typeof v==='string'&&v.trim()).join(', ');
+  $('locationText').textContent='Approximate area'+(area?': '+area:'')+'. Pin your actual starting point.';
+  $('mapText').textContent='Approximate network area'+(area?': '+area:'')+'. Tap the map to set your starting point. A VPN may show a different city.';
+ }catch{
+  if(id===locationRequestId)$('locationText').textContent='Area unavailable. Enter an address or choose your start on the map.';
+ }finally{clearTimeout(timer);button.disabled=false;button.textContent='Find my area';}
+}
 function showLocationHelp(message,approximate=null){
  $('locationText').textContent=message;
  let help=$('locationHelp');
@@ -1005,9 +1026,10 @@ function showLocationHelp(message,approximate=null){
   const summary=document.createElement('summary');summary.textContent='Check location settings';
   const mac=document.createElement('p');mac.textContent='Mac: System Settings → Privacy & Security → Location Services. Enable Location Services and allow Safari. In Safari → Settings → Websites → Location, allow this website. On older macOS, look in System Preferences → Security & Privacy → Privacy.';
   const phone=document.createElement('p');phone.textContent='iPhone: Settings → Privacy & Security → Location Services. Enable Location Services, allow Safari Websites while using it, and enable Precise Location for accurate stop selection. Then reload this page and retry.';
-  const note=document.createElement('p');note.textContent='The website cannot switch on device location services. Map selection works without location permission.';note.className='hint';
+  const area=document.createElement('button');area.type='button';area.className='btn alt';area.id='locationFindArea';area.textContent='Find my area';area.onclick=findNetworkArea;
+  const note=document.createElement('p');note.textContent='Find my area uses your internet address with GeoJS to find a rough area. You choose the exact start. A VPN may show another city.';note.className='hint';
   const useLast=document.createElement('button');useLast.type='button';useLast.className='btn';useLast.id='locationUseLast';useLast.textContent='Use this point';useLast.hidden=true;
-  settings.append(summary,mac,phone);actions.append(useLast,retry,pin);help.append(title,actions,settings,note);$('originSearch').closest('.field').append(help);
+  settings.append(summary,mac,phone);actions.append(useLast,retry,area,pin);help.append(title,actions,settings,note);$('originSearch').closest('.field').append(help);
  }
  help.hidden=false;
  clearStartingLocationPreview();
