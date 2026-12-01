@@ -1020,7 +1020,7 @@ function showLocationHelp(message,approximate=null){
  $('locationHelpMap').onclick=()=>{
   cancelStartingLocationRequest();
   window.wldPickSearchLocation('originSearch');
-  if(approximate&&routeMap){routeMap.setView([approximate.lat,approximate.lon],14);$('mapText').textContent='Approximate device area only (±'+Math.round(approximate.accuracy)+' m). Tap your actual starting point to confirm; no starting stop has been changed.';}
+  if(approximate&&routeMap){routeMap.setView([approximate.lat,approximate.lon],14);$('mapText').textContent='Approximate device area only (±'+Math.round(approximate.accuracy)+' m). Tap the map to set your starting point.';}
  };
  window.dispatchEvent(new Event('wld:location-review'));
 }
@@ -1046,20 +1046,21 @@ $('locate').onclick=()=>{
   if(done||id!==locationRequestId)return false;
   done=true;stopStartingLocationWatch();clearTimeout(watchdog);clearTimeout(phaseTimer);startingLocationTimer=null;$('locate').disabled=false;$('locate').textContent='◎ Use my current location';return true;
  };
- const watchdog=setTimeout(()=>{if(finish()){if(lastReported){offerLast();return;}showLocationHelp('Location took too long. Retry location or choose your starting point on the map. Your previous starting point is kept.');}},34000);startingLocationTimer=watchdog;
- function request(highAccuracy){
+ const watchdog=setTimeout(()=>{if(finish()){if(lastReported){offerLast();return;}showLocationHelp('Location took too long. Retry location or choose your starting point on the map. Your previous starting point is kept.');}},40000);startingLocationTimer=watchdog;
+ function request(highAccuracy,cached=false){
   clearTimeout(phaseTimer);
   const currentPhase=++phase;
   const current=()=>!done&&id===locationRequestId&&phase===currentPhase;
   const failed=error=>{
    if(!current())return;
-   if(!highAccuracy&&error?.code!==1){$('locationText').textContent='Improving location…';request(true);return;}
+   if(!highAccuracy&&!cached&&error?.code!==1){$('locationText').textContent='Improving location…';request(true);return;}
+   if(highAccuracy&&!cached&&!lastReported&&error?.code!==1){$('locationText').textContent='Checking your device’s last location…';request(false,true);return;}
    if(!finish())return;
    if(lastReported&&error?.code!==1){offerLast();return;}
    showLocationHelp(error?.code===1?'Location permission denied. Allow this website in your browser and device location settings, then retry.':error?.code===2?'Your browser could not determine your location. Check device Location Services, then retry or choose your starting point on the map.':'Location timed out. Retry location or choose your starting point on the map.');
   };
   // Some browsers fail to call either callback; advance even if the provider hangs.
-  phaseTimer=setTimeout(()=>failed({code:3}),highAccuracy?26000:7000);
+  phaseTimer=setTimeout(()=>failed({code:3}),cached?6000:highAccuracy?26000:7000);
   const received=position=>{
    if(done||id!==locationRequestId)return;
    const coords=position?.coords||{},lat=coords.latitude,lon=coords.longitude,accuracy=coords.accuracy,stamp=position?.timestamp;
@@ -1078,11 +1079,11 @@ $('locate').onclick=()=>{
     const candidate={lat,lon,accuracy,timestamp:stamp};
     if(!lastReported||stamp>lastReported.timestamp)lastReported=candidate;
     offerLast();
-    if(!highAccuracy)request(true);
+    if(cached){if(finish())offerLast();}else if(!highAccuracy)request(true);
     return;
    }
    if(!valid||accuracy>200){
-    if(!highAccuracy){$('locationText').textContent='Improving location…';request(true);return;}
+    if(!highAccuracy&&!cached){$('locationText').textContent='Improving location…';request(true);return;}
     if(finish()){showLocationHelp(!valid?'Device location is outdated. Retry for a fresh position or choose your starting point on the map.':'Your device location covers too wide an area. Choose your actual starting point on the map.');}
     return;
    }
@@ -1091,7 +1092,7 @@ $('locate').onclick=()=>{
   if(highAccuracy&&startingLocationWatch===null&&typeof navigator.geolocation.watchPosition==='function'){
    try{const watch=navigator.geolocation.watchPosition(received,()=>{},{timeout:25000,maximumAge:0,enableHighAccuracy:true});if(done||id!==locationRequestId)navigator.geolocation.clearWatch?.(watch);else startingLocationWatch=watch;}catch{}
   }
-  try{navigator.geolocation.getCurrentPosition(received,failed,{timeout:highAccuracy?25000:6000,maximumAge:0,enableHighAccuracy:highAccuracy});}catch{failed({code:2});}
+  try{navigator.geolocation.getCurrentPosition(received,failed,{timeout:cached?5000:highAccuracy?25000:6000,maximumAge:cached?86400000:0,enableHighAccuracy:highAccuracy});}catch{failed({code:2});}
  }
  request(false);
 };$('clearLoc').onclick=()=>{stopStartingLocationWatch();clearStartingLocationPreview();if($('locationHelp'))$('locationHelp').hidden=true;locationRequestId++;pendingLocationOrigin=false;$('locate').disabled=false;$('locate').textContent='◎ Use my current location';if(selectedPlaces.originSearch?.source==='device-origin'){selectedPlaces.originSearch=null;selectedStopIds.originSearch=null;$('originSearch').value='';$('originSuggestions').replaceChildren();}navStopTracking();locationPoint=null;if(routeMap&&locationAccuracyLayer){routeMap.removeLayer(locationAccuracyLayer);locationAccuracyLayer=null;}if(routeMap&&locationMarker){routeMap.removeLayer(locationMarker);locationMarker=null}$('locationText').textContent='Location cleared. Choose a starting point.'};
