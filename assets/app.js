@@ -212,7 +212,7 @@ window.wldPickSearchLocation=id=>{
  if(searchMapClick)routeMap.off('click',searchMapClick);
  searchMapClick=e=>{
   const {lat,lng:lon}=e.latlng;if(!Number.isFinite(lat)||!Number.isFinite(lon))return;
-  routeMap.off('click',searchMapClick);searchMapClick=null;
+  routeMap.off('click',searchMapClick);searchMapClick=null;$('networkAreaHint')?.remove();
   selectSearchPlace(id,{name:id==='originSearch'?'Map-selected starting point':'Map-selected destination',lat,lon,source:'Your map pin'});
   window.wldSelectTab?.('routes');say('Map location selected. Find routes to compare nearby boarding and destination stops.');
  };
@@ -1005,10 +1005,16 @@ async function findNetworkArea(){
   if(id!==locationRequestId)return;
   if(!ensureMap())throw new Error('Map unavailable');
   window.wldPickSearchLocation('originSearch');
+  const pickerId=locationRequestId;
+  // Let the Map tab restore its camera before centering the suggested area.
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  if(pickerId!==locationRequestId)return;
   routeMap.setView([lat,lon],12,{animate:false});
   const area=[data.city,data.region].filter(v=>typeof v==='string'&&v.trim()).join(', ');
   $('locationText').textContent='Approximate area'+(area?': '+area:'')+'. Pin your actual starting point.';
   $('mapText').textContent='Approximate network area'+(area?': '+area:'')+'. Tap the map to set your starting point. A VPN may show a different city.';
+  let hint=$('networkAreaHint');if(!hint){hint=document.createElement('p');hint.id='networkAreaHint';hint.className='notice';hint.setAttribute('role','status');($('mapExplorer')||$('mapText').parentElement).append(hint);}
+  hint.textContent=$('mapText').textContent;
  }catch{
   if(id===locationRequestId)$('locationText').textContent='Area unavailable. Enter an address or choose your start on the map.';
  }finally{clearTimeout(timer);button.disabled=false;button.textContent='Find my area';}
