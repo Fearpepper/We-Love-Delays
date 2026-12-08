@@ -1039,7 +1039,7 @@ function showLocationHelp(message,approximate=null){
   settings.append(summary,mac,phone);actions.append(useLast,retry,area,pin);help.append(title,actions,settings,note,diagnostics);$('originSearch').closest('.field').append(help);
  }
  help.hidden=false;
- const diagnostics=window.wldLocationDiagnostics;if($('locationDiagnostics'))$('locationDiagnostics').textContent=diagnostics?'Location controller v73 · '+diagnostics.state+' · '+(diagnostics.errors.map(e=>e.attempt+': '+({1:'permission denied',2:'provider unavailable',3:'provider timeout'}[e.code]||'unknown error')).join('; ')||'waiting for a device response'):'Location controller v73';
+ const diagnostics=window.wldLocationDiagnostics;if($('locationDiagnostics'))$('locationDiagnostics').textContent=diagnostics?'Location controller v74 · '+diagnostics.state+' · permission: '+(diagnostics.permission||'unknown')+' · '+(diagnostics.errors.map(e=>e.attempt+': '+(e.source==='app'?'app deadline (no browser response)':e.source==='exception'?'browser call failed':({1:'permission denied',2:'provider unavailable',3:'provider timeout'}[e.code]||'unknown error'))).join('; ')||'waiting for a device response'):'Location controller v74';
  clearStartingLocationPreview();
  const canConfirm=approximate&&Number.isFinite(approximate.timestamp)&&Date.now()-approximate.timestamp<=86400000&&approximate.accuracy<=50000;
  $('locationUseLast').hidden=!canConfirm;
@@ -1070,8 +1070,8 @@ $('locate').onclick=()=>{
  if($('locationHelp'))$('locationHelp').hidden=true;
  $('locate').disabled=true;$('locate').textContent='Locating…';
  startingLocator=window.WLDLocation.create({
-  geolocation:navigator.geolocation,
-  onState:state=>{if($('locationUseLast')&&!$('locationUseLast').hidden)return;$('locationText').textContent=state==='cached'?'Checking your device’s last location…':state==='improving'?'Waiting for a device location…':'Finding your location…';},
+  geolocation:navigator.geolocation,permissions:navigator.permissions,visibilitySource:document,isVisible:()=>document.visibilityState!=='hidden',
+  onState:state=>{if($('locationUseLast')&&!$('locationUseLast').hidden)return;$('locationText').textContent=state==='permission'?'Allow location in your browser to continue.':state==='cached'?'Checking your device’s last location…':state==='improving'?'Waiting for a device location…':'Finding your location…';},
   onResult:fix=>{
    startingLocationReady();const approximate=fix.accuracy>200||Date.now()-fix.timestamp>30000;
    applyStartingCoordinates(fix.lat,fix.lon,approximate?'Approximate device location':'Device location',fix.accuracy,fix.timestamp);
@@ -1081,7 +1081,7 @@ $('locate').onclick=()=>{
    if(finished)startingLocationReady();
    showLocationHelp(Date.now()-fix.timestamp>120000?'Last location: '+Math.max(1,Math.round((Date.now()-fix.timestamp)/60000))+' min ago. Check the map, then use this point.':'Approximate location. Check the map, then use this point.',fix);
   },
-  onError:reason=>{startingLocationReady();showLocationHelp(reason==='denied'?'Location permission denied. Allow this website in your browser and device location settings, then retry.':reason==='unsupported'?'This browser cannot provide device location. Enter your start or choose it on the map.':'Your browser did not return a location. Find your area below, enter an address, or choose your start on the map.');}
+  onError:reason=>{startingLocationReady();showLocationHelp(reason==='denied'?'Location permission denied. Allow this website in your browser and device location settings, then retry.':reason==='permission-pending'?'Location is waiting for permission. Allow location in your browser, then retry.':reason==='unsupported'?'This browser cannot provide device location. Enter your start or choose it on the map.':'Your browser did not return a location. Find your area below, enter an address, or choose your start on the map.');}
  });
  window.wldLocationDiagnostics=startingLocator.diagnostics;
  startingLocator.start();

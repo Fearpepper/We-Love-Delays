@@ -3,6 +3,11 @@ test.use({baseURL:process.env.BASE_URL||'http://127.0.0.1:10000',serviceWorkers:
 const stop=(id,name,lon)=>({id,name,code:id,lat:37.87,lon});
 const network={routes:[{id:'51B',name:'51B'},{id:'6',name:'6'}],stops:{a:stop('a','Alpha boarding',-122.27),b:stop('b','Beta transfer',-122.26),c:stop('c','Gamma destination',-122.25)},patterns:[{route:'51B',direction:'0',headsign:'Beta',stops:['a','b'],sample_trip:'one'},{route:'6',direction:'0',headsign:'Gamma',stops:['b','c'],sample_trip:'two'}]};
 async function setup(page,delayed=true,networkReady=Promise.resolve(),skipOnboarding=true,skipLocationWelcome=true){
+ // These position callbacks are mocked, so their permission lifecycle must also be controlled.
+ // Native browser permission remains unchanged for the separate first-visit onboarding checks.
+ await page.addInitScript(()=>Object.defineProperty(window,'WLDLocation',{configurable:true,set(api){
+  Object.defineProperty(window,'WLDLocation',{configurable:true,writable:true,value:{...api,create:options=>api.create({...options,permissions:window.wldTestLocationPermissions||null})}});
+ }}));
  if(skipLocationWelcome)await page.addInitScript(()=>localStorage.setItem('wld-location-welcome','1'));
  if(skipOnboarding)await page.addInitScript(()=>localStorage.setItem('wld-onboarded','1'));
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -1112,4 +1117,18 @@ test('one-shot timeouts do not stop the watch from setting the real starting poi
 test('choosing an origin cancels the initial watch and ignores its late result',async({page})=>{
  await page.addInitScript(()=>{window.planningWatchCleared=false;Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(){},watchPosition(ok){window.pendingStartingWatch=ok;return 88;},clearWatch(id){if(id===88)window.planningWatchCleared=true;}}});});
  const errors=await setup(page);await page.locator('.location-shortcut').filter({hasText:'Use my location'}).click();await page.locator('#originSearch').fill('Beta transfer');await page.locator('#originSuggestions button').first().click();await page.evaluate(()=>window.pendingStartingWatch({coords:{latitude:35.361,longitude:-118.914,accuracy:20},timestamp:Date.now()}));await expect(page.locator('#originSearch')).toHaveValue('Beta transfer');expect(await page.evaluate(()=>window.planningWatchCleared)).toBe(true);expect(errors).toEqual([]);
+});
+
+test('permission prompt can stay open beyond thirty seconds without losing a later device position',async({page})=>{
+ await page.clock.install();
+ await page.addInitScript(()=>{
+  const status=new EventTarget();status.state='prompt';window.locationPermissionStatus=status;
+  window.wldTestLocationPermissions={query:async()=>status};
+  Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(){},watchPosition(ok){window.permissionDelayedPosition=ok;return 42;},clearWatch(){}}});
+ });
+ const errors=await setup(page);await page.locator('.location-shortcut').filter({hasText:'Use my location'}).click();
+ await expect.poll(()=>page.evaluate(()=>window.wldLocationDiagnostics.permission)).toBe('prompt');
+ await page.clock.fastForward(45000);await expect(page.locator('#locationText')).toContainText('Allow location');await expect(page.locator('#originSearch')).toHaveValue('');
+ await page.evaluate(()=>{window.locationPermissionStatus.state='granted';window.locationPermissionStatus.dispatchEvent(new Event('change'));window.permissionDelayedPosition({coords:{latitude:35.361,longitude:-118.914,accuracy:20},timestamp:Date.now()});});
+ await expect(page.locator('#originSearch')).toHaveValue('Current location');expect(await page.evaluate(()=>selectedPlaces.originSearch.lon)).toBe(-118.914);expect(errors).toEqual([]);
 });
